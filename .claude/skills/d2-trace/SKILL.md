@@ -20,11 +20,12 @@ The tool is then `tools/Trace/bin/Debug/net10.0/Trace.exe`, written `Trace` belo
 that exe is newer than the checkout's last commit. It has its own output folder, so building while a bot
 runs is fine. `Trace` with no arguments prints every command and option; that usage text is the reference.
 
-Traces live in a `traces` folder beside the bot's log file - for the start scripts,
-`src/ConsoleBot/bin/Release/net10.0/traces`, or `<bot folder>\<build folder>\traces` for a bot on its
-own build - as `traces/<yyyyMMdd>/<game>/<client>.d2trace`, one client per character. Startup never
-deletes them. Run `Trace` from the folder holding `traces`, so the game refs and `next:` lines it
-prints run as printed. Pass `--datadir "<bot folder>\data"` (or set `D2NG_DATADIR` once) or item
+Every bot config in `<bot folder>` sets `bot:traceFolder` to one shared `<traces folder>` (a config without it
+traces into a `traces` folder beside its log), as `<yyyyMMdd>/<game>/<client>.d2trace`, one client per character.
+Startup never deletes them; only the size cap trims the oldest. Traces from before 25 Nov 2026 were moved there from
+`src/ConsoleBot/bin/Release/net10.0/traces`. Run `Trace` from `<traces folder>` and pass the date
+folder bare (`Trace incidents <yyyyMMdd>`; the `traces/<yyyyMMdd>` below reads as just `<yyyyMMdd>` there), so the
+game refs and `next:` lines it prints run as printed. Pass `--datadir "<bot folder>\data"` (or set `D2NG_DATADIR` once) or item
 packets do not parse.
 
 1. **Find the incident.** `Trace incidents traces/<yyyyMMdd> --datadir <data>` opens each party with
@@ -69,7 +70,7 @@ packets do not parse.
 | would leaving games earlier earn more | `kpi xp <date> --leave-after`: xp/min in each 15 s after a game's first experience gain (rows below the day's average marked) and what every game would have made had it been left 10, 20, 30 ... s after it, best cut last. Choose on one day, check on another: 20 Nov 2026 cow games peaked at 130 s after the first gain, +2.6% |
 | does the party stay together, who walks alone | `activity <date> --party-spread [--alone 30]`: each second of the hunt (the area the party spent most time in), every member's distance to the nearest other one; per member the share of it alone and the median, per game a line. Teleporting sorceresses read as alone by design; the walkers' share is what straggler waits change: 20 Nov 2026 the cow amazon went from 9% alone (85 games) to 1% once the lead's walks waited too |
 | which area spell takes the most life, is a rotation right | `activity <date> --area-spells [--client C]`: each Static Field, Nova and Frost Nova credited with the monster life (in % of a monster) that fell within its radius (Static 20, Nova and Frost Nova 10) of the caster until the next cast, at most 0.6 s; per client and skill the share of casts that took life, per cast, per second, kills. A party member's damage there counts too, so compare skills, and at an equal radius: 20 Nov 2026 cow sorceresses, within 10, Nova ~105%/s against Static ~60%/s while they cast Static 60% of the time |
-| did a setting help (monster motion, a bot switch) | `activity <date> --phases --split monsterMotion`, `kpi xp <date> --split monsterMotionEffective`, `incidents <date> --split identifyWithTome`; `--where key=value` keeps one value. A game shows its settings as a `bot settings:` line in `timeline` |
+| did a setting help (a bot switch) | `activity <date> --phases --split movementSpeedFactor`, `kpi xp <date> --split botType`, `incidents <date> --split identifyWithTome`; `--where key=value` keeps one value. A game shows its settings as a `bot settings:` line in `timeline` |
 | turn a recorded moment into a regression test | `export <game> --client X --at <t> [--radius 40] --out <file.json>` (needs the map service): the raw collision grid around the client, the client and every monster in sight under each motion model; no names (the client is `self`, others `player1`...). Check it for names, put it in `src/ConsoleBot.Tests/data/fixtures/` and load it with `MomentFixture.Load(name)`: `.Map()` is the `AreaMap` the attack code reads, `.Monsters("legacy")` the `WorldObject`s; `MomentFixtureTests` is the example (the Travincal whirl wall, 14 KB at radius 30) |
 | why are some games slow, where does standing still go | `activity <date> --phases` (town, travel, kill, loot, return per game; the slowest games against the median game, each with a `cause:` line - stuck at a wall / skill moves went nowhere, death, chicken / out of potions, connection lost, waypoint or portal refused, path failure, monster accuracy issue, gambling, muling, vendor trip, long town stay, else the slowest phase - and every failed step with what ended it), `activity <game> --idle` (each stand-still: cause, server/typed/bot wait, what was sent around it), `--latency` (request to answer per kind) |
 | is the bot wasting potions | `incidents <date> --kind "potions wasted"` (healing potions closer than 1.5 s, mana potions within 5 s of the previous one, or at full life or mana); `mana <game> --client X` for what each potion refilled |
@@ -144,14 +145,14 @@ packets do not parse.
   0x9C, or a 0x9D of it on anyone); an item a client saw leave the ground within 40 and come back is a refused pick-up, not a
   take. Alone, a client counts one taken off the ground within its sight as taken.
 - `find` over a root folder needs a date in `--at`; a clock time alone is matched against the date folder's games only.
-- Bot settings: the bot writes a `settings` event to the sidecar each time a client enters a game, from config: botType, monsterMotion
-  (configured), monsterMotionEffective and the switches its type lists in `ConsoleBot/Helpers/TracedSettings.cs`, each with the value
-  in effect, defaults included (only listed keys - a section also holds accounts). A new switch goes into that list. Travincal's
-  `wallAwareWhirl` switch is gone: games recorded while it existed carry it (false before the trav-sim merge), every Travincal game
-  since fights wall-aware and records no such key, so `--where wallAwareWhirl=none` keeps them (and the games from before settings were traced). Older games have only monsterMotion and
-  monsterMotionEffective, from the startup log line of every sidecar of their process key (two bots started in the same second share
-  it: "a|b" when they differ), and a game whose clients disagree shows "a|b". Nothing in the replay reads them, so no client rules
-  version changed.
+- Bot settings: the bot writes a `settings` event to the sidecar each time a client enters a game, from config: botType and
+  the switches its type lists in `ConsoleBot/Helpers/TracedSettings.cs`, each with the value in effect, defaults included (only
+  listed keys - a section also holds accounts). A new switch goes into that list. Travincal's `wallAwareWhirl` switch is gone:
+  games recorded while it existed carry it (false before the trav-sim merge), every Travincal game since fights wall-aware and
+  records no such key, so `--where wallAwareWhirl=none` keeps them (and the games from before settings were traced). Games
+  recorded before 25 Nov 2026 also carry monsterMotion and monsterMotionEffective; every bot has run simulated since 15 Nov
+  2026 and newer games do not record them. A game whose clients disagree shows "a|b". Nothing in the replay reads them, so no
+  client rules version changed.
 - Cause lines (`activity --phases`, from 5 games of a client on) read the game's incidents without the map checks (so `attack into a
   wall` is not among them; went-nowhere and hitting-nothing are), its phases against the median game's and the client's item ledger.
   Seconds explained, never more than the window: the merged spans of the wall, skill-move and hitting-nothing incidents; the rest of

@@ -204,9 +204,9 @@ public class Self : Player
         double PerLevel(StatType type) => sources.Sum(i => i.Properties != null && i.Properties.TryGetValue(type, out var p) ? p.PerLevel : 0) * level / 8.0;
 
         var itemsLife = sources.Sum(i => i.GetValueOfStatType(StatType.Life) + i.SocketedLife());
-        var itemsVita = Sum(StatType.Vitality);
+        var itemsVita = Sum(StatType.Vitality) + (int)PerLevel(StatType.VitalityPerLevel);
         var itemsMana = Sum(StatType.Mana);
-        var itemsEnergy = Sum(StatType.Energy);
+        var itemsEnergy = Sum(StatType.Energy) + (int)PerLevel(StatType.EnergyPerLevel);
         var lifeFromLevel = PerLevel(StatType.LifePerLevel);
         var manaFromLevel = PerLevel(StatType.ManaPerLevel);
         var lifePercent = Sum(StatType.EnhancedLife) + BattleOrdersLifePercentage;

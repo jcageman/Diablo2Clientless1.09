@@ -251,4 +251,12 @@ public class TeleportSpotTests
     {
         Assert.Equal(7.86, TeleportSpot.Clearance(TimeSpan.FromMilliseconds(500)), 2);
     }
+
+    [Fact]
+    public void The_expansion_clearance_is_one_cast_of_reach_inside_the_nova_radius()
+    {
+        var clearance = TeleportSpot.ExpansionClearance(TimeSpan.FromMilliseconds(500));
+        Assert.Equal(4.93, clearance, 2);
+        Assert.True(clearance < SorceressRotation.NovaRadius / 2);
+    }
 }

@@ -79,17 +79,18 @@ log, startup does not delete it; the oldest games are pruned once it passes its 
 replays those packets through `Game`, and the `d2-trace` skill is where a diagnosis starts. The D2GS
 packets are no longer written to the Debug log at all.
 
-`bot:trace` (default true), `bot:traceFolder` (default `traces` beside the log) and
+`bot:trace` (default true), `bot:traceFolder` (default `traces` beside the log; every config in `<bot folder>` sets
+one shared traces folder outside the repo, and their `logFile`/`pickitLogFile` point into its `logs` folder) and
 `bot:traceMaxGigabytes` (default 10) set it up. A value that does not parse logs a warning and keeps
 the default rather than stopping the bot.
 
 Every bot places a moving monster `simulated`: moved along its path at its speed. There is no setting
-for it any more; a leftover `bot:monsterMotion` is ignored with a warning. `Game` still implements
+for it, and the bot neither logs nor traces the model. `Game` still implements
 `legacy` (on the move packet's destination, its default for a `Game` made outside the bot and what bots
 before 15 Nov 2026 ran) and `anchored` (the last position a packet confirmed), which `Trace` replays and
 scores against. Simulated needs the walk speeds in `monster-resists.json`, which only a
-`tools/MpqData` run from this code writes; with an older file it runs as legacy, and the startup line
-`Monster motion: configured Simulated, effective Legacy` is the only sign. Judge a change to the
+`tools/MpqData` run from this code writes; with an older file it runs as legacy, and `MonsterSpeedTable`'s warning
+(`simulated monster motion falls back to legacy`) is the only sign. Judge a change to the
 movement model with `Trace accuracy` over a date folder of recorded games, not by watching a bot.
 
 `Trace incidents` keeps a cache of earlier games per user in `%LOCALAPPDATA%\D2NG\Trace`; deleting it

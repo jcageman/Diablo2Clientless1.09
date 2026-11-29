@@ -6,9 +6,9 @@ using System.Linq;
 namespace ConsoleBot.Bots.Types.Cuber;
 
 /// <summary>
-/// An item on a mule character, as the mule database last saw it.
+/// An item on a mule character, as the mule database last saw it, with the container and cell it was in.
 /// </summary>
-public sealed record HeldItem(string Account, string Character, Item Item);
+public sealed record HeldItem(string Account, string Character, Item Item, ContainerType Container = ContainerType.Inventory, int X = 0, int Y = 0);
 
 public sealed record PlannedTransmute(CubeRecipe Recipe, int Count);
 
@@ -32,8 +32,12 @@ public static class CubePlanner
     /// <param name="maxItems">Most ingredients one run collects; what the cube character can hold at once.</param>
     /// <param name="isFinished">For <see cref="CubeRecipe.RerollUntilKept"/> recipes: an item already good enough to keep, which is not rerolled.</param>
     /// <param name="canHandOver">Whether the mule can get the item to the trade screen at all.</param>
-    public static CubePlan Plan(IReadOnlyList<CubeRecipe> recipes, IReadOnlyList<HeldItem> held, int maxItems, Func<Item, bool> isFinished = null, Func<HeldItem, bool> canHandOver = null)
+    /// <param name="maxCells">Most cells the ingredients of one run take; 0 for no limit. A count of items alone let fifteen
+    /// Blood gloves (four 2x2 gloves' worth of cells each) overflow the cube character's room.</param>
+    public static CubePlan Plan(IReadOnlyList<CubeRecipe> recipes, IReadOnlyList<HeldItem> held, int maxItems, Func<Item, bool> isFinished = null, Func<HeldItem, bool> canHandOver = null, int maxCells = 0)
     {
+        var cellLimit = maxCells > 0 ? maxCells : int.MaxValue;
+        var cells = 0;
         // Mules holding many ingredients are asked first, so a run needs as few logins as possible.
         var ingredientsPerMule = held
             .Where(h => recipes.Any(r => r.Requirements.Any(q => q.Takes(h))))
@@ -54,6 +58,7 @@ public static class CubePlanner
                     used[index] = true;
                     joining.Add(Owner(held[index]));
                     taken.Add(held[index]);
+                    cells += Cells(held[index]);
                 }
 
                 if (rerolls.Count > 0)
@@ -69,7 +74,7 @@ public static class CubePlanner
             while (taken.Count + perTransmute <= maxItems)
             {
                 var picked = PickOneTransmute(recipe, held, used, joining, ingredientsPerMule, canHandOver);
-                if (picked == null)
+                if (picked == null || cells + picked.Sum(i => Cells(held[i])) > cellLimit)
                 {
                     break;
                 }
@@ -79,6 +84,7 @@ public static class CubePlanner
                     used[index] = true;
                     joining.Add(Owner(held[index]));
                     taken.Add(held[index]);
+                    cells += Cells(held[index]);
                 }
 
                 count++;
@@ -96,6 +102,8 @@ public static class CubePlanner
             .ToList();
         return new CubePlan(transmutes, givers);
     }
+
+    private static int Cells(HeldItem held) => Math.Max(1, (int)held.Item.Width) * Math.Max(1, (int)held.Item.Height);
 
     /// <summary>
     /// One item to reroll, and the other ingredients for as many rerolls of it as fit: the output of

@@ -82,6 +82,16 @@ public static class TeleportSpot
     public static double Clearance(TimeSpan castTime) => SorceressRotation.AttackReach(castTime) + (SorceressRotation.CowWalkSpeed * castTime.TotalSeconds);
 
     /// <summary>
+    /// In expansion the mercenary's Holy Freeze slows the cows the moment they reach the party, so she
+    /// lands just outside their reach for one cast, whatever the size of the wave, with more of the pack
+    /// inside the nova radius.
+    /// </summary>
+    public static double ExpansionClearance(TimeSpan castTime) => SorceressRotation.AttackReach(castTime);
+
+    /// <summary>How far from the cows she lands on arriving at a cluster in expansion.</summary>
+    public const double ExpansionArrivalDistance = 5;
+
+    /// <summary>
     /// The walkable spot in sight of the nearest cow that has the most live cows inside the radius while
     /// the nearest is still out of reach; more packs covered, then the shorter hop, break ties. Teleporting
     /// ten short of the nearest cow on the line in put her at the edge of whatever stood nearest, with the

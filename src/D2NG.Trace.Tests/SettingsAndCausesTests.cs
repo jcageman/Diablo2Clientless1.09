@@ -1,6 +1,5 @@
 using D2NG.Core.Tracing;
 using D2NG.Trace.Query;
-using Serilog.Events;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -19,7 +18,7 @@ public class SettingsAndCausesTests
         string folder;
         using (var recorder = root.Recorder())
         {
-            recorder.Settings = [("botType", "travincal"), ("monsterMotion", "Simulated"), ("wallAwareWhirl", "true")];
+            recorder.Settings = [("botType", "travincal"), ("identifyWithTome", "false"), ("wallAwareWhirl", "true")];
             var channel = recorder.OpenGame("party1", "client1");
             channel.Write(TraceRecordKind.D2gsReceived, [0x01, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
             folder = channel.Directory;
@@ -30,31 +29,24 @@ public class SettingsAndCausesTests
         var settings = GameSettings.Of(GameQuery.Open(folder));
 
         Assert.Equal("travincal", settings["botType"]);
-        Assert.Equal("Simulated", settings["monsterMotion"]);
+        Assert.Equal("false", settings["identifyWithTome"]);
         Assert.Equal("true", settings["wallAwareWhirl"]);
         Assert.True(GameSettings.Filter("wallAwareWhirl=TRUE,botType=travincal")(GameQuery.Open(folder)));
         Assert.False(GameSettings.Filter("wallAwareWhirl=false")(GameQuery.Open(folder)));
     }
 
     [Fact]
-    public void AnOlderGameTakesItsMotionModelFromItsProcessStartupLineAndHasNoOtherSetting()
+    public void AGameRecordedBeforeSettingsWereTracedHasNone()
     {
         using var root = new TempRoot();
         var folder = Game1.Folder(root);
         new HandTrace("client1", "party1", Game1.Start).Join(1).Ticks(1, 3, 5057, 1902).WriteTo(folder);
         new SidecarFile(Game1.Start.AddMinutes(-5))
-            .Log(0, LogEventLevel.Information, "Monster motion: configured {Configured}, effective {Effective}", ("Configured", "Simulated"), ("Effective", "Legacy"))
             .Typed(301, "step", "client1", "party1", ("name", "run"), ("phase", "start"))
             .WriteTo(Game1.Date(root), "115500");
         var query = GameQuery.Open(folder);
 
-        new SidecarFile(Game1.Start.AddMinutes(-5))
-            .Log(0, LogEventLevel.Information, "Monster motion: configured {Configured}, effective {Effective}", ("Configured", "Legacy"), ("Effective", "Legacy"))
-            .WriteTo(Game1.Date(root), "115500-2");
-        var settings = GameSettings.Of(query);
-
-        Assert.Equal("Legacy|Simulated", settings["monsterMotion"]);
-        Assert.Equal("Legacy", settings["monsterMotionEffective"]);
+        Assert.Empty(GameSettings.Of(query));
         Assert.Equal(GameSettings.NotRecorded, GameSettings.ValueOf(query, "wallAwareWhirl"));
         Assert.True(GameSettings.Filter("wallAwareWhirl=none")(query));
         Assert.Throws<ArgumentException>(() => GameSettings.Filter("wallAwareWhirl"));

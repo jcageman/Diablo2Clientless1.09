@@ -78,11 +78,13 @@ public class SorceressRotationTests
     [Fact]
     public void Expansion_static_stops_at_its_floor()
     {
-        var input = Classic(Cows(6, 55), Cows(3, 55)) with { Classic = false, StaticFloor = 60 };
+        var input = Classic(Cows(6, 50), Cows(3, 50)) with { Classic = false, StaticFloor = 50 };
 
         Assert.Equal(RotationChoice.Nova, SorceressRotation.Decide(input));
-        Assert.Equal(0, SorceressRotation.StaticDamage(55, 60));
-        Assert.Equal(5, SorceressRotation.StaticDamage(65, 60));
+        Assert.Equal(0, SorceressRotation.StaticDamage(50, 50));
+        Assert.Equal(0, SorceressRotation.StaticDamage(45, 50));
+        // Above the floor a cast takes the full quarter, past the floor too: 55.5% -> 41.4% was seen in Hell.
+        Assert.Equal(13.75, SorceressRotation.StaticDamage(55, 50));
     }
 
     [Fact]

@@ -358,10 +358,17 @@ public static class ChickenService
                 else if (maximumRose)
                 {
                     // Battle Orders. On 1.09 it raises the maximum without raising the current
-                    // value, so nudge the bar once and then stay quiet until something actually
-                    // hits us - chasing the new maximum would drain the belt for nothing.
+                    // value. Below the rejuvenation line one full rejuvenation fills the new bar:
+                    // without it the cow sorceresses played whole games at 45% of it, too low for
+                    // every escape rule, with five full ones each in the inventory (28 Nov 2026).
+                    // Otherwise nudge the bar once and stay quiet until something actually hits us -
+                    // chasing the new maximum with healing potions would drain the belt for nothing.
                     _awaitingDamage = true;
-                    if (DateTime.Now - game.LastUsedHealthPotionTime > PotionRules.HealingInterval(_config))
+                    if (maxLife > 0 && (double)life / maxLife < _config.UseRejuvenationPercent && game.UseRejuvenationPotion(fullFirst: true))
+                    {
+                        _lastRejuvenationAt = DateTime.Now;
+                    }
+                    else if (DateTime.Now - game.LastUsedHealthPotionTime > PotionRules.HealingInterval(_config))
                     {
                         game.UseHealthPotions();
                     }

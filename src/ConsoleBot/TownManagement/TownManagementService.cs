@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using ConsoleBot.Clients.ExternalMessagingClient;
+using ConsoleBot.Enums;
 using ConsoleBot.Helpers;
 using System.Collections.Concurrent;
 using D2NG.Core;
@@ -513,6 +514,8 @@ public class TownManagementService : ITownManagementService
 
         var townArea = WayPointHelpers.MapTownArea(game.Act);
 
+        await ReadScrollsOfResistance(game);
+
         if (options.Runs(TownStep.Identify) && !await IdentifyItems(game, movementMode, options))
         {
             return result;
@@ -874,6 +877,45 @@ public class TownManagementService : ITownManagementService
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// Malah hands out Anya's Scroll of Resistance on every visit until it is read, and the server lets
+    /// it be neither sold nor traded: four unread ones in the portal sorceress's inventory failed every mule trade on
+    /// 25 Nov 2026. Reading it gives +10 to all resistances and ends the handouts; one that will not read
+    /// is dropped.
+    /// </summary>
+    private async Task ReadScrollsOfResistance(Game game)
+    {
+        for (var attempt = 0; attempt < 8 && game.Inventory.FindItemByName(ItemName.ScrollofResistance) is { } scroll; attempt++)
+        {
+            game.ActivateInventoryItem(scroll);
+            var read = await GeneralHelpers.TryWithTimeout(async _ =>
+            {
+                await Task.Delay(100);
+                return game.Inventory.Items.All(i => i.Id != scroll.Id);
+            }, TimeSpan.FromSeconds(3));
+            _logger.LogInformation("{ClientName} {Outcome} a Scroll of Resistance", game.Me.Name, read ? "read" : "could not read");
+            if (!read)
+            {
+                DropScrollsOfResistance(game);
+                return;
+            }
+        }
+    }
+
+    /// <summary>
+    /// A scroll that cannot be read (the quest is done) can be neither sold nor traded, so it only takes
+    /// up room. The one item the bots drop, allowed by the user on 25 Nov 2026; the never-drop rule of
+    /// 10 Oct 2026 holds for everything else.
+    /// </summary>
+    private void DropScrollsOfResistance(Game game)
+    {
+        foreach (var scroll in game.Inventory.Items.Where(i => i.Name == ItemName.ScrollofResistance).ToList())
+        {
+            var dropped = InventoryHelpers.DropItemFromInventory(game, scroll) == MoveItemResult.Succes;
+            _logger.LogInformation("{ClientName} {Outcome} an unreadable Scroll of Resistance", game.Me.Name, dropped ? "dropped" : "could not drop");
+        }
     }
 
     private async Task<bool> ResurrectMerc(Game game, MovementMode movementMode)

@@ -399,7 +399,9 @@ internal class GameData
         }
         else
         {
-            Act.WorldObjects[(packet.EntityId, packet.EntityType)].Effects.Add(packet.Effect);
+            var monster = Act.WorldObjects[(packet.EntityId, packet.EntityType)];
+            monster.Effects.Add(packet.Effect);
+            monster.EffectsChanged();
         }
     }
 
@@ -417,7 +419,9 @@ internal class GameData
         }
         else
         {
-            Act.WorldObjects[(packet.EntityId, packet.EntityType)].Effects.Add(packet.Effect);
+            var monster = Act.WorldObjects[(packet.EntityId, packet.EntityType)];
+            monster.Effects.Add(packet.Effect);
+            monster.EffectsChanged();
         }
     }
 
@@ -435,7 +439,9 @@ internal class GameData
         }
         else
         {
-            Act.WorldObjects[(packet.EntityId, packet.EntityType)].Effects = packet.EntityEffects;
+            var monster = Act.WorldObjects[(packet.EntityId, packet.EntityType)];
+            monster.Effects = packet.EntityEffects;
+            monster.EffectsChanged();
         }
     }
 

@@ -1,6 +1,9 @@
+using D2NG.Core.D2GS.Enums;
 using D2NG.Core.D2GS.Objects;
 using D2NG.Core.MonsterData;
 using System;
+using System.Collections.Generic;
+using System.Linq;
 
 namespace D2NG.Core.D2GS.Motion;
 
@@ -14,8 +17,18 @@ public enum RunBonusFormula
     Added,
 }
 
-/// <summary>What the motion rules need to know about a monster besides its packets.</summary>
-public readonly record struct MotionUnit(NPCCode Code, bool ExtraFast, bool Champion, bool Minion, bool Named);
+/// <summary>
+/// What the motion rules need to know about a monster besides its packets. <see cref="Slowed"/> is read
+/// when each move packet arrives, so a walk keeps the speed it started with.
+/// </summary>
+public readonly record struct MotionUnit(NPCCode Code, bool ExtraFast, bool Champion, bool Minion, bool Named, bool Slowed = false)
+{
+    /// <summary>
+    /// The states that slow a monster's walk: Slowed is what a Holy Freeze aura puts on the monsters in it
+    /// (the expansion cows' Act 2 mercenaries). Chill (Cold) is left out: the traces show no error for it.
+    /// </summary>
+    public static bool IsSlowedBy(IEnumerable<EntityEffect> effects) => effects.Contains(EntityEffect.Slowed);
+}
 
 /// <summary>
 /// The monster movement model: how each packet changes a <see cref="MotionSnapshot"/> and where the
@@ -52,13 +65,23 @@ public sealed class MotionRules
 
     public double ChaseStopDistance { get; init; } = DefaultChaseStopDistance;
 
+    /// <summary>The speed of a monster carrying Slowed (Holy Freeze) relative to its normal speed.</summary>
+    public double SlowedFactor { get; init; } = DefaultSlowedFactor;
+
+    /// <summary>
+    /// Fitted on the 25 Nov 2026 Hell cow games (Act 2 Holy Freeze mercenaries, 5,915 moving observations):
+    /// Slowed p90 error 7.8 at 1, 4.2 at 0.4-0.5, worse at 0.3 and 0.6. D2MOO agrees: Holy Freeze takes
+    /// velocitypercent down by a diminishing 25-60% (skills.txt -dm34), about 55% at a mercenary's skill level.
+    /// </summary>
+    public const double DefaultSlowedFactor = 0.45;
+
     /// <summary>Adds the class's MeleeRng (monstats.bin +457, unconfirmed offset) to <see cref="ChaseStopDistance"/>.</summary>
     public bool ChaseStopsAtMeleeRange { get; init; }
 
     /// <summary>
     /// The one place a speed factor applies: a multiplier on the computed speed, 1 when null. Chill,
-    /// Holy Freeze, Decrepify, Slow Missiles and champions are not measured yet; a factor for them goes
-    /// here once a recording settles its value.
+    /// Decrepify, Slow Missiles and champions are not measured yet; a factor for them goes here once a
+    /// recording settles its value. Holy Freeze is <see cref="SlowedFactor"/>.
     /// </summary>
     public Func<MotionUnit, double> SpeedFactor { get; init; }
 
@@ -76,7 +99,7 @@ public sealed class MotionRules
         var percent = RunBonus == RunBonusFormula.Multiplied
             ? basePercent * (1 + runBonus / 100.0)
             : basePercent + runBonus;
-        var factor = SpeedFactor?.Invoke(unit) ?? 1;
+        var factor = (SpeedFactor?.Invoke(unit) ?? 1) * (unit.Slowed ? SlowedFactor : 1);
         return speed.Velocity * percent / 100 * SubtilesPerSecondPerVelocity * factor;
     }
 

@@ -8,13 +8,11 @@ namespace ConsoleBot.Tests;
 public class TracedSettingsTests
 {
     [Fact]
-    public void OnlyTheBotTypeTheMotionModelAndTheListedSwitchesAreWritten()
+    public void OnlyTheBotTypeAndTheListedSwitchesAreWritten()
     {
         var bot = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string>
         {
             ["bot:botType"] = "travincal",
-            ["bot:monsterMotion"] = "anchored",
-            ["bot:travincal:wallAwareWhirl"] = "true",
             ["bot:travincal:movementSpeedFactor"] = "1.2",
             ["bot:travincal:password"] = "secret",
             ["bot:travincal:character"] = "someone",
@@ -23,10 +21,8 @@ public class TracedSettingsTests
         var settings = TracedSettings.Of(bot);
 
         Assert.Contains(("botType", "travincal"), settings);
-        Assert.Contains(("monsterMotion", "Simulated"), settings);
-        Assert.Contains(settings, s => s.Key == "monsterMotionEffective");
+        Assert.DoesNotContain(settings, s => s.Key.StartsWith("monsterMotion", System.StringComparison.Ordinal));
         Assert.Contains(("movementSpeedFactor", "1.2"), settings);
-        Assert.DoesNotContain(settings, s => s.Key == "wallAwareWhirl");
         Assert.DoesNotContain(settings, s => s.Value is "secret" or "someone");
     }
 
@@ -43,6 +39,5 @@ public class TracedSettingsTests
 
         Assert.Contains(("identifyWithTome", "true"), settings);
         Assert.Contains(("movementSpeedFactor", "1"), settings);
-        Assert.Contains(("monsterMotion", "Simulated"), settings);
     }
 }

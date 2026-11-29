@@ -26,11 +26,31 @@ public class CubeConfiguration : AccountConfig
     public TimeSpan PollInterval { get; set; } = TimeSpan.FromHours(1);
 
     /// <summary>
+    /// Exit once nothing is left to cube, or after a failed run, instead of waiting
+    /// <see cref="PollInterval"/> and asking again: for a script that runs the cube bot as one step of
+    /// its own loop (start_gems.ps1 passes bot:cube:runOnce=true). Defaults to false.
+    /// </summary>
+    public bool RunOnce { get; set; }
+
+    /// <summary>
     /// Most ingredients one run collects. The cube character stashes what it is handed, so this is
     /// bounded by its stash and inventory; leave room for the cube and the transmute results.
     /// Defaults to 30.
     /// </summary>
     public int MaxItemsPerRun { get; set; } = 30;
+
+    /// <summary>
+    /// Most cells the ingredients of one run take, on top of <see cref="MaxItemsPerRun"/>: a run of
+    /// 2x2 gloves fills the cube character long before the item count does. 0, the default, is no limit.
+    /// </summary>
+    public int MaxCellsPerRun { get; set; }
+
+    /// <summary>
+    /// Mule accounts that hand their ingredients over by dropping them for the cube character to pick
+    /// up instead of trading them, for example the crafting-stock mules. What a drop does not deliver
+    /// still goes by trade. Leave unset to trade everything.
+    /// </summary>
+    public List<string> DropAccounts { get; set; } = [];
 
     /// <summary>
     /// Validates every configured recipe.

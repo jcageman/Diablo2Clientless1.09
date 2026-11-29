@@ -79,7 +79,8 @@ public sealed class RulesMotionModel(string name, MotionRules rules, Func<Motion
             return;
         }
 
-        var next = rules.Next(state.Snapshot, update, now, PositionAt(context, state.Snapshot, state.Unit), state.Unit);
+        var moving = current == null ? state.Unit : state.Unit with { Slowed = MotionUnit.IsSlowedBy(current.Effects) };
+        var next = rules.Next(state.Snapshot, update, now, PositionAt(context, state.Snapshot, state.Unit), moving);
         if (next != null)
         {
             _units[update.EntityId] = (next, state.Unit);
@@ -229,6 +230,7 @@ public sealed class MotionAccuracy : IReplayObserver
         new RulesMotionModel("sim-no-extrafast", MotionRules.Default, u => u with { ExtraFast = false }),
         new RulesMotionModel("sim-extrafast-75", new MotionRules { ExtraFastBonus = 75 }),
         new RulesMotionModel("sim-extrafast-100", new MotionRules { ExtraFastBonus = 100 }),
+        new RulesMotionModel("sim-no-slowed", new MotionRules { SlowedFactor = 1 }),
     ];
 
     public static Point TargetLocation(ReplayContext context, EntityType type, uint id)

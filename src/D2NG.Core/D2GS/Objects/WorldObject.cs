@@ -138,6 +138,30 @@ public class WorldObject : Entity
         _motion = context.Rules.Next(null, assign, context.Now, default, _motionUnit);
     }
 
+    /// <summary>
+    /// A walk in progress gets the speed of the states the monster carries now: a cow walking into a
+    /// Holy Freeze aura slows from that moment, not from its next move packet. Receive thread only.
+    /// </summary>
+    internal void EffectsChanged()
+    {
+        var context = _motionContext;
+        var previous = _motion;
+        if (context == null || previous == null || !previous.IsMoving)
+        {
+            return;
+        }
+
+        var speed = context.Rules.Speed(_motionUnit with { Slowed = MotionUnit.IsSlowedBy(Effects) }, previous.RunBonus);
+        if (speed == previous.Speed)
+        {
+            return;
+        }
+
+        var now = context.Now;
+        var position = PositionAt(previous, context, now);
+        _motion = previous with { AnchorX = position.X, AnchorY = position.Y, AnchorAt = now, Speed = speed };
+    }
+
     /// <summary>Runs on the receive thread only, so a snapshot is never replaced by two writers at once.</summary>
     internal void ApplyMotion(in MotionUpdate update)
     {
@@ -149,7 +173,7 @@ public class WorldObject : Entity
         }
 
         var now = context.Now;
-        var next = context.Rules.Next(previous, update, now, PositionAt(previous, context, now), _motionUnit);
+        var next = context.Rules.Next(previous, update, now, PositionAt(previous, context, now), _motionUnit with { Slowed = MotionUnit.IsSlowedBy(Effects) });
         if (next != null)
         {
             _motion = next;
