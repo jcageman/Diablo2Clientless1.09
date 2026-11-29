@@ -1,3 +1,4 @@
+using D2NG.Core.D2GS.Enums;
 using D2NG.Core.D2GS;
 using D2NG.Core.D2GS.Act;
 using D2NG.Core.D2GS.Motion;
@@ -45,6 +46,14 @@ public class MonsterMotionTests
         Assert.Equal(6 * 1.58 * 25 / 16.0, new MotionRules { Speeds = Speeds, RunBonus = RunBonusFormula.Added }.Speed(Zealot, 83), 9);
         Assert.Equal(6 * 1.25 * 25 / 16.0, Rules.Speed(new MotionUnit(NPCCode.CouncilMember1, true, false, true, false), 0), 9);
         Assert.Equal(0, Rules.Speed(new MotionUnit(NPCCode.Skeleton, false, false, false, false), 0));
+    }
+
+    [Fact]
+    public void AHolyFrozenMonsterWalksAtTheSlowedFactor()
+    {
+        Assert.Equal(Walk6 * MotionRules.DefaultSlowedFactor, Rules.Speed(Zealot with { Slowed = true }, 0), 9);
+        Assert.True(MotionUnit.IsSlowedBy([EntityEffect.Slowed]));
+        Assert.False(MotionUnit.IsSlowedBy([EntityEffect.Cold]));
     }
 
     [Fact]

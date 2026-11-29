@@ -516,6 +516,12 @@ internal sealed class CowManager
         {
             _sinceLastKill.Restart();
         }
+
+        // Without active mode nobody announces setting off; the sorceresses' first kill is the moment the hunt starts.
+        if (!ActiveMode && HuntBudget != ClearingBudget)
+        {
+            StartHuntClock("first kill");
+        }
     }
 
     /// <summary>Returns a cluster to the pool so another client can pick it up.</summary>
@@ -552,6 +558,11 @@ internal sealed class CowManager
         double maxDistance = double.MaxValue,
         Func<AliveMonster, bool> canHarm = null)
     {
+        if (HuntClosed)
+        {
+            return null;
+        }
+
         RefreshPositions();
         var from = anchor ?? client.Game.Me.Location;
         Func<MonsterCluster, bool> canWork = null;
@@ -578,14 +589,13 @@ internal sealed class CowManager
     }
 
     /// <summary>
-    /// What is left of the active phase's budget; null outside active mode or before the hunt has set
-    /// off, when nothing bounds it. Not the patience for the next kill: the party goes on killing
+    /// What is left of the hunt's budget; null before the hunt clock has started, when nothing bounds it. Not the patience for the next kill: the party goes on killing
     /// while a member is away.
     /// </summary>
-    public TimeSpan? HuntTimeLeft => ActiveMode && _activePhase.IsRunning ? _budget - _activePhase.Elapsed : null;
+    public TimeSpan? HuntTimeLeft => _activePhase.IsRunning ? _budget - _activePhase.Elapsed : null;
 
     /// <summary>Whether the hunt's budget has run out, so cows may still stand around the party.</summary>
-    public bool OutOfTime => ActiveMode && _activePhase.IsRunning && _activePhase.Elapsed > _budget;
+    public bool OutOfTime => _activePhase.IsRunning && _activePhase.Elapsed > _budget;
 
     /// <summary>
     /// The party's own hunt budget ran out, not <see cref="ClearingBudget"/>: the level was cut short on purpose, with packs
@@ -595,12 +605,22 @@ internal sealed class CowManager
     public bool CutShort => OutOfTime && _budget != ClearingBudget;
 
     /// <summary>Starts the overall hunt budget, on the first cluster the party sets off towards.</summary>
-    public void NotifyHuntStarted()
+    public void NotifyHuntStarted() => StartHuntClock("setting off");
+
+    /// <summary>Set once the budget is spent and the party only finishes what it is fighting and collects: no cluster is claimed any more.</summary>
+    public bool HuntClosed { get; set; }
+
+    private void StartHuntClock(string trigger)
     {
-        if (!_activePhase.IsRunning)
+        lock (_killLock)
         {
+            if (_activePhase.IsRunning)
+            {
+                return;
+            }
+
             _budget = ClearsTheLevel() ? ClearingBudget : HuntBudget;
-            Log.Information($"Hunting party setting off, active phase budget is {_budget}");
+            Log.Information($"Hunting party {trigger}, hunt budget is {_budget}");
             _activePhase.Start();
             _sinceLastKill.Restart();
         }

@@ -65,6 +65,10 @@ public class CubeBot : IBotInstance
         return "cube";
     }
 
+    public bool RunsOnce => _cubeConfig.RunOnce;
+
+    private const int MaxFailuresBeforeWaiting = 3;
+
     public async Task Run()
     {
         _cubeConfig.Validate();
@@ -93,6 +97,13 @@ public class CubeBot : IBotInstance
             var plan = await LoadPlan();
             if (plan == null || plan.IsEmpty)
             {
+                if (_cubeConfig.RunOnce)
+                {
+                    _logger.LogInformation("Nothing left to cube, stopping (runOnce)");
+                    await Stop(client);
+                    return;
+                }
+
                 _logger.LogInformation("Nothing to cube, asking the mule database again in {Interval}", _cubeConfig.PollInterval);
                 await Task.Delay(_cubeConfig.PollInterval);
                 continue;
@@ -102,8 +113,7 @@ public class CubeBot : IBotInstance
                 string.Join(", ", plan.Transmutes.Select(t => $"{t.Count}x {t.Recipe.Name}")),
                 string.Join(", ", plan.Givers.Select(g => $"{g.Account}-{g.Character} ({g.Items.Count})")));
 
-            // After a good run go straight on: the mules may hold more than one run collects. A run
-            // that made nothing waits, or a mule that cannot join would be asked again and again.
+            // After a good run go straight on: the mules may hold more than one run collects.
             var failure = await RunPlan(client, plan);
             if (failure == null || StrangerEscape.StopRequested)
             {
@@ -115,6 +125,19 @@ public class CubeBot : IBotInstance
             // stopped run, a refused join - so only a run that fails again is worth a message.
             failuresInARow++;
             _logger.LogError("Cube run failed ({Count} in a row): {Failure}", failuresInARow, failure);
+            // Usually gone by the next run, so that one starts at once. Three in a row is a mule that
+            // keeps failing, which would otherwise be asked again and again.
+            if (failuresInARow < MaxFailuresBeforeWaiting)
+            {
+                continue;
+            }
+
+            if (_cubeConfig.RunOnce)
+            {
+                await Stop(client);
+                return;
+            }
+
             if (failuresInARow >= 2)
             {
                 await _externalMessagingClient.SendMessage($"Cube run failed {failuresInARow} times in a row: {failure}. Trying again in {_cubeConfig.PollInterval}");
@@ -124,60 +147,38 @@ public class CubeBot : IBotInstance
         }
     }
 
+    private static async Task Stop(Client client)
+    {
+        if (client.Game?.IsInGame() == true)
+        {
+            await client.Game.LeaveGame();
+        }
+
+        client.Disconnect();
+    }
+
     private async Task<CubePlan> LoadPlan()
     {
         try
         {
             var accounts = (_muleConfig.Accounts ?? []).Select(a => MuleNames.Normalize(a.Username)).ToHashSet();
             var muled = await _muleRepository.GetAllItems(null, null, [], null);
-            var held = muled
-                .Where(i => accounts.Contains(MuleNames.Normalize(i.AccountName)) && !i.Untouchable)
-                .Select(i => new HeldItem(i.AccountName, i.CharacterName, MuledItemStock.ToItem(i)))
+            var all = muled
+                .Where(i => accounts.Contains(MuleNames.Normalize(i.AccountName)))
+                .Select(i => (i.Untouchable, Held: new HeldItem(i.AccountName, i.CharacterName, MuledItemStock.ToItem(i),
+                    Enum.TryParse<ContainerType>(i.Container, out var container) ? container : ContainerType.Unspecified, i.X, i.Y)))
                 .ToList();
-            var room = await RoomOfOwners(held);
-            return CubePlanner.Plan(_cubeConfig.Recipes, held, _cubeConfig.MaxItemsPerRun, i => !IsRerollable(i), h => CanHandOver(h, room));
+            var held = all.Where(i => !i.Untouchable).Select(i => i.Held).ToList();
+            var untouchable = all.Where(i => i.Untouchable).Select(i => i.Held).ToHashSet(ReferenceEqualityComparer.Instance);
+            var reach = new HandOverReach(all.Select(i => i.Held), h => !untouchable.Contains(h) && !IsIngredient(h.Item)
+                && h.Item.Name is not (ItemName.ScrollofTownPortal or ItemName.ScrollofIdentify));
+            return CubePlanner.Plan(_cubeConfig.Recipes, held, _cubeConfig.MaxItemsPerRun, i => !IsRerollable(i), h => DropsItems(h.Account) || reach.CanHandOver(h), _cubeConfig.MaxCellsPerRun);
         }
         catch (Exception e)
         {
             _logger.LogWarning(e, "Could not read the mule database");
             return null;
         }
-    }
-
-    /// <summary>
-    /// The free shapes of every mule holding something a recipe could take that is larger than one
-    /// cell, as the mule database last saw them.
-    /// </summary>
-    private async Task<Dictionary<(string, string), int[]>> RoomOfOwners(List<HeldItem> held)
-    {
-        var owners = held
-            .Where(h => h.Item.Width * h.Item.Height > 1 && _cubeConfig.Recipes.Any(r => r.Requirements.Any(q => q.Takes(h))))
-            .Select(h => (h.Account, h.Character))
-            .Distinct();
-        var room = new Dictionary<(string, string), int[]>();
-        foreach (var owner in owners)
-        {
-            room[owner] = (await _muleRepository.GetCharacter(owner.Account, owner.Character))?.FitProfile;
-        }
-
-        return room;
-    }
-
-    /// <summary>
-    /// A stash item reaches the trade screen only through the inventory, and the swap that makes room
-    /// needs an inventory item of the same size. A mule with no spot left for the item's shape
-    /// usually cannot hand it over, and a run planned around it would fail and wait an hour. A
-    /// one-cell item swaps with any one-cell item the mule is not handing over, so only larger items are judged.
-    /// </summary>
-    private static bool CanHandOver(HeldItem held, Dictionary<(string, string), int[]> room)
-    {
-        if (held.Item.Width * held.Item.Height <= 1 || !room.TryGetValue((held.Account, held.Character), out var profile) || profile == null)
-        {
-            return true;
-        }
-
-        var height = held.Item.Height;
-        return height < profile.Length && profile[height] >= held.Item.Width;
     }
 
     /// <summary>
@@ -204,6 +205,7 @@ public class CubeBot : IBotInstance
         }
 
         _rolledThisRun.Clear();
+        _pickedUpThisRun.Clear();
         _ownRerollable.Clear();
         _ownRerollable.UnionWith(CubeCharacterItems(client)
             .Where(i => _cubeConfig.Recipes.Any(r => r.RerollUntilKept && r.Requirements[0].Matches(i)))
@@ -215,6 +217,14 @@ public class CubeBot : IBotInstance
             if (StrangerEscape.FleeRequested)
             {
                 return "a stranger joined the game";
+            }
+
+            // Left for a game server restart or a lost connection: the game is gone, and every mule
+            // after this one would spend a minute failing to join it (28 Nov 2026, a
+            // realm restart). What was already handed over goes back out at the start of the next run.
+            if (!client.Game.IsInGame())
+            {
+                return $"the cube character is no longer in {gameName}";
             }
 
             var handedOver = await CollectFrom(client, gameName, giver);
@@ -329,15 +339,26 @@ public class CubeBot : IBotInstance
             // Starter scrolls go first: two free cells may spare the swap, and a scroll must never be
             // swapped into the stash, where it would take a cell for good.
             _transfer.DropStarterScrolls(muleClient);
-            MakeRoomToHandOver(muleClient, cuber, wanted, before);
-            var result = await _transfer.Run(muleClient, cuber, () => StillWanted(muleClient, cuber, wanted, before));
-            _logger.LogInformation("{Account}-{Character} -> {Cuber}: {Ending}, {Items} items handed over",
-                account.Username, giver.Character, cuber.Game.Me.Name, result.Ending, result.ItemsMoved);
+            var dropped = 0;
+            if (DropsItems(account.Username))
+            {
+                dropped = await GroundHandOver.Run(muleClient.Game, cuber.Game, StillWanted(muleClient, cuber, wanted, before), _pickedUpThisRun, _logger);
+            }
+
+            var moved = dropped;
+            if (StillWanted(muleClient, cuber, wanted, before).Count > 0)
+            {
+                MakeRoomToHandOver(muleClient, cuber, wanted, before);
+                var result = await _transfer.Run(muleClient, cuber, () => StillWanted(muleClient, cuber, wanted, before));
+                moved += result.ItemsMoved;
+                _logger.LogInformation("{Account}-{Character} -> {Cuber}: {Ending}, {Items} items handed over",
+                    account.Username, giver.Character, cuber.Game.Me.Name, result.Ending, result.ItemsMoved);
+            }
 
             await MuleClientSteps.RecordCharacter(_muleRepository, account.Username, giver.Character, muleClient.Game, _logger);
             await Task.Delay(TimeSpan.FromSeconds(2));
             await muleClient.Game.LeaveGame();
-            return result.ItemsMoved;
+            return moved;
         }
         catch (Exception e)
         {
@@ -365,6 +386,9 @@ public class CubeBot : IBotInstance
             muleClient.Disconnect();
         }
     }
+
+    private bool DropsItems(string account)
+        => _cubeConfig.DropAccounts.Any(a => MuleNames.Normalize(a) == MuleNames.Normalize(account));
 
     /// <summary>
     /// What a mule may hand over: an item some recipe takes, judged on the live item. Matching on name
@@ -717,6 +741,9 @@ public class CubeBot : IBotInstance
                 .Where(i => requirement.Matches(i) && inputs.All(chosen => chosen.Id != i.Id))
                 .Where(i => !recipe.RerollUntilKept || requirement != recipe.Requirements[0] || IsRerollable(i))
                 .OrderByDescending(i => recipe.RerollUntilKept && i.Quality != QualityType.Normal && i.Quality != QualityType.Superior)
+                // What was picked up off the ground is still in the inventory: taking stash copies first
+                // filled a full inventory further until the stash move failed (6 of 20 made, 28 Nov 2026).
+                .ThenBy(i => i.Container == ContainerType.Inventory ? 0 : 1)
                 .Take(requirement.Amount)
                 .ToList();
             if (matching.Count < requirement.Amount)
@@ -838,6 +865,10 @@ public class CubeBot : IBotInstance
     /// The items this run rolled, by description: item ids do not survive into the mule game.
     /// </summary>
     private readonly HashSet<string> _rolledThisRun = [];
+
+    // Every item a mule dropped and the cube character picked up this run, over all mules: a full inventory
+    // is made room in by stashing these, and they mostly came from the mules before the current one.
+    private readonly List<uint> _pickedUpThisRun = [];
 
     /// <summary>
     /// What the cube character itself carried on joining, by description, among the items a reroll could

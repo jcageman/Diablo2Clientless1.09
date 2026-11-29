@@ -11,10 +11,11 @@ namespace ConsoleBot.Mule;
 
 /// <summary>
 /// Gets stash items into a full inventory by swapping places with inventory items of the same size:
-/// the stash item is lifted (0x19), put down on top of the inventory item (0x1F) - which the server
-/// then hands to the cursor - and that item goes into the stash cell just freed (0x18). The same
-/// three packets a 1.09 client sends for it (capture of 2026-10-10). A full mule can hand over what
-/// it holds this way without anything leaving its containers.
+/// the inventory item is lifted (0x19), put down on top of the stash item (0x1F) - which the server
+/// then hands to the cursor - and that item goes into the inventory cell just freed (0x18). The
+/// packets are the ones a 1.09 client sends for a swap (capture of 2026-10-10), here in the direction
+/// that ends on an inventory put-down. A full mule can hand over what it holds this way without
+/// anything leaving its containers.
 /// </summary>
 /// <remarks>
 /// Never drops. When a step fails, whatever is on the cursor goes back to where it came from, or to
@@ -29,11 +30,10 @@ public static class StashSwap
     /// <returns>How many stash items reached the inventory.</returns>
     public static int SwapIntoInventory(Game game, IEnumerable<Item> fromStash, Func<Item, bool> mayGoToStash, ILogger logger)
     {
-        // Rows 8 and up of the 10x10 stash are left out: the client's own put-down there goes out as a
-        // plain stash insert, but Game.InsertItemIntoContainer sends an extra second-page packet for
-        // them that no capture shows. Once the first swaps have traded away, the rest come out of the
-        // stash the normal way.
-        var wanted = fromStash.Where(i => i.Container == ContainerType.Stash && i.Location.Y <= 7).ToList();
+        // First stash page only: a 0x1F onto an item on the second page (rows 8 and 9) had the server
+        // close the mule's connection (28 Nov 2026). Once the first swaps have traded away, the rest
+        // come out of the stash the normal way.
+        var wanted = fromStash.Where(i => i.Container == ContainerType.Stash).ToList();
         if (wanted.Count == 0 || !InventoryHelpers.OpenStash(game))
         {
             return 0;
@@ -45,7 +45,7 @@ public static class StashSwap
             foreach (var stashItem in wanted)
             {
                 var partner = game.Inventory.Items.FirstOrDefault(i =>
-                    i.Width == stashItem.Width && i.Height == stashItem.Height && mayGoToStash(i));
+                    i.Width == stashItem.Width && i.Height == stashItem.Height && mayGoToStash(i) && !wanted.Any(w => w.Id == i.Id));
                 if (partner == null)
                 {
                     break;
@@ -70,28 +70,27 @@ public static class StashSwap
 
     private static bool SwapOne(Game game, Item stashItem, Item partner, ILogger logger)
     {
-        var stashCell = stashItem.Location;
+        var inventoryCell = partner.Location;
 
-        game.RemoveItemFromContainer(stashItem);
-        if (!GeneralHelpers.TryWithTimeout(_ => game.CursorItem?.Id == stashItem.Id, StepTimeout))
+        game.RemoveItemFromContainer(partner);
+        if (!GeneralHelpers.TryWithTimeout(_ => game.CursorItem?.Id == partner.Id, StepTimeout))
         {
-            // Nothing was lifted, or the lift is only late: make sure it ends up back in the stash.
-            PutAway(game, stashCell, ItemContainer.Stash, logger);
+            PutAway(game, inventoryCell, ItemContainer.Inventory, logger);
             return false;
         }
 
-        game.SwapCursorItemWith(stashItem, partner);
-        if (!GeneralHelpers.TryWithTimeout(_ => game.Inventory.FindItemById(stashItem.Id) != null && game.CursorItem?.Id == partner.Id, StepTimeout))
+        game.SwapCursorItemWith(partner, stashItem);
+        if (!GeneralHelpers.TryWithTimeout(_ => game.Stash.FindItemById(partner.Id) != null && game.CursorItem?.Id == stashItem.Id, StepTimeout))
         {
-            logger.LogWarning("{Character}: swapping {StashItem} with {Partner} was not accepted", game.Me.Name, stashItem.Name, partner.Name);
-            PutAway(game, stashCell, ItemContainer.Stash, logger);
+            logger.LogWarning("{Character}: swapping {Partner} onto {StashItem} in the {Container} was not accepted", game.Me.Name, partner.Name, stashItem.Name, stashItem.Container);
+            PutAway(game, inventoryCell, ItemContainer.Inventory, logger);
             return false;
         }
 
-        game.InsertItemIntoContainer(partner, stashCell, ItemContainer.Stash);
-        if (!GeneralHelpers.TryWithTimeout(_ => game.Stash.FindItemById(partner.Id) != null && game.CursorItem == null, StepTimeout))
+        game.InsertItemIntoContainer(stashItem, inventoryCell, ItemContainer.Inventory);
+        if (!GeneralHelpers.TryWithTimeout(_ => game.Inventory.FindItemById(stashItem.Id) != null && game.CursorItem == null, StepTimeout))
         {
-            PutAway(game, stashCell, ItemContainer.Stash, logger);
+            PutAway(game, inventoryCell, ItemContainer.Inventory, logger);
             return false;
         }
 

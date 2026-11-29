@@ -1613,11 +1613,11 @@ public class Game
         return totalCount == amount;
     }
 
-    public bool UseRejuvenationPotion()
+    /// <param name="fullFirst">A full one when there is one, to fill a whole bar; otherwise the small ones go first and the full ones are kept for last.</param>
+    public bool UseRejuvenationPotion(bool fullFirst = false)
     {
-        // The small ones first: the full ones are worth more and kept for last.
         var revpotion = Inventory.Items.Where(i => i.Classification == ClassificationType.RejuvenationPotion)
-            .OrderBy(i => i.Name == ItemName.FullRejuvenationPotion).FirstOrDefault();
+            .OrderBy(i => (i.Name == ItemName.FullRejuvenationPotion) != fullFirst).FirstOrDefault();
         if (revpotion != null)
         {
             Log.Information($"{Me.Name} Using Rejuvenation potion with life at {Me.Life} out of {Me.MaxLife}");

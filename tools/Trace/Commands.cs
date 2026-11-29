@@ -245,11 +245,10 @@ internal sealed partial class Commands(string[] args, TextWriter output)
               --since yyyy-MM-ddTHH:mm games started from then on; activity, incidents and kpi xp report one section per party (the games' set of clients).
               --where key=value[,key=value] keeps games played under those bot settings (value "none" for a game without the setting); incidents, activity and
               kpi xp take --split key: one block per value of the setting, "(not recorded)" last. Settings are what the bot wrote on entering each game -
-              botType, monsterMotion (configured), monsterMotionEffective and the bot's own switches with the value in effect, defaults included
+              botType and the bot's own switches with the value in effect, defaults included
               (travincal: identifyWithTome, movementSpeedFactor; games recorded while the switch existed also have wallAwareWhirl - every Travincal
-              game since has no such key and fights wall-aware); a game
-              recorded before that takes monsterMotion and monsterMotionEffective from its process's startup log line (every sidecar of the process
-              key, "a|b" when they differ).
+              game since has no such key and fights wall-aware); games recorded before 25 Nov 2026 also carry monsterMotion and
+              monsterMotionEffective.
             incidents compares a game with the earlier games of its bot under the same trace root (7 days); --history names the
               cache of what each game held (default %LOCALAPPDATA%\D2NG\Trace\trace-history.json); deleting it changes no answer.
             incidents' map checks and tiles read the map service (--map-url, default D2NG_MAP_URL or https://localhost:8080) and

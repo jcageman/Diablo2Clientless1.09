@@ -174,9 +174,9 @@ public static class SorceressRotation
     /// <summary>Below this share of maximum mana, static and nova are compared per point of mana, not per cast.</summary>
     public const double LowManaFraction = 0.3;
 
-    /// <summary>The spell takes whichever of these its cast leaves standing; both are one cast long.</summary>
+    /// <summary>A quarter of the current life, or nothing at or below the floor; above it the cast takes the full quarter even past the floor.</summary>
     public static double StaticDamage(double life, double floor)
-        => life <= floor ? 0 : Math.Min(life * StaticPercent / 100, life - floor);
+        => life <= floor ? 0 : life * StaticPercent / 100;
 
     public static double NovaDamage(double life, double novaDamagePercent) => Math.Min(novaDamagePercent, Math.Max(life, 0));
 

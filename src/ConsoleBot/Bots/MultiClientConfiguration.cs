@@ -25,6 +25,13 @@ public class MultiClientConfiguration
     public int MaxGames { get; set; }
 
     /// <summary>
+    /// Whether the pickit also takes what GoldItems.nip lists (items picked up only to sell for gold).
+    /// Defaults to <see langword="false"/>. On for the expansion cow bot since 25 Nov 2026: three Hell cow
+    /// games left an estimated 450-500k of sellable loot per game on the ground with it off.
+    /// </summary>
+    public bool PickupGoldItems { get; set; }
+
+    /// <summary>
     /// The accounts and characters taking part in the run, one entry per client. The first entry
     /// is the client that creates the game when <see cref="ShouldCreateGames"/> is enabled.
     /// </summary>

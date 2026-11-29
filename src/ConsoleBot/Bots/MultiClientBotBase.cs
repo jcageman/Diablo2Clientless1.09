@@ -138,6 +138,8 @@ public abstract class MultiClientBotBase : IBotInstance
 
         int gameCount = 1;
         var gamesRun = 0;
+        var muleDuringGame = new List<Client>();
+        var backgroundMules = Task.CompletedTask;
         while (true)
         {
             // A stop file beside the log is the clean way out. Killing the process leaves every
@@ -191,6 +193,10 @@ public abstract class MultiClientBotBase : IBotInstance
             // into a seal, and dead bosses from earlier games hid new ones under reused ids.
             ResetForNextRun();
 
+            // A mule run started during the last game has to be over before its client is moved again.
+            await backgroundMules;
+            muleDuringGame = [];
+
             NextGame = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             Log.Information($"Joining next game {_config.GameNamePrefix}{gameCount}");
 
@@ -212,45 +218,32 @@ public abstract class MultiClientBotBase : IBotInstance
                     continue;
                 }
 
-                foreach (var client in ClientsNeedingMule)
+                // A client the bot can play without mules while the others play, and joins late once it is done.
+                var muling = clients.Where(c => ClientsNeedingMule.Contains(c.LoggedInUserName())).ToList();
+                muleDuringGame = muling.Count > 0 && muling.Count < clients.Count && !muling.Contains(firstFiller)
+                    && CanRunWithout(muling, clients.Except(muling).ToList())
+                    ? muling
+                    : [];
+                if (muleDuringGame.Count > 0)
+                {
+                    var during = muleDuringGame;
+                    backgroundMules = Task.Run(async () =>
+                    {
+                        foreach (var client in during)
+                        {
+                            await MuleClient(client);
+                        }
+                    });
+                }
+
+                foreach (var client in ClientsNeedingMule.Where(name => !muleDuringGame.Exists(c => c.LoggedInUserName() == name)))
                 {
                     if (StrangerEscape.StopRequested)
                     {
                         break;
                     }
 
-                    var foundClient = clients.Single(c => c.LoggedInUserName() == client);
-                    Log.Information("{Client}: needs mule, starting mule", client);
-
-                    // Whether a mule run actually emptied anything only went to the chat client, so
-                    // a mule that offloaded nothing looked exactly like one that worked, and the
-                    // same items came back for another run next game.
-                    var before = InventoryHelpers.ItemsWorthKeeping(foundClient.Game).Count;
-                    var muled = await _muleService.MuleItemsForClient(foundClient);
-                    var after = InventoryHelpers.ItemsWorthKeeping(foundClient.Game).Count;
-                    if (!muled)
-                    {
-                        // One failed mule run usually succeeds on the retry; only a second one in a row
-                        // is worth a message.
-                        var failures = _muleFailuresInARow[client] = _muleFailuresInARow.GetValueOrDefault(client) + 1;
-                        Log.Warning("{Client} mule run failed ({Count} in a row), still carrying {After} of {Before} items", client, failures, after, before);
-                        if (failures >= 2)
-                        {
-                            await _externalMessagingClient.SendMessage($"{client}: failed mule {failures} times in a row");
-                        }
-                    }
-                    else
-                    {
-                        _muleFailuresInARow.Remove(client);
-                        if (after >= before)
-                        {
-                            Log.Warning("{Client} mule run finished but offloaded nothing, still carrying {After} items: the mules have no room either", client, after);
-                        }
-                        else
-                        {
-                            Log.Information("{Client} muled {Offloaded} items, {After} left", client, before - after, after);
-                        }
-                    }
+                    await MuleClient(clients.Single(c => c.LoggedInUserName() == client));
                 }
                 if (StrangerEscape.StopRequested)
                 {
@@ -283,25 +276,31 @@ public abstract class MultiClientBotBase : IBotInstance
             // wait out its connection window, and the party waiting with them stood 17s in town a
             // game for a sixth character that made the clear 9s faster; they come in like a rejoin.
             var partyPrepared = _partyPrepared = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            // Clients muling during the game go last, after the rest, and join once their mule run is done.
+            var order = Enumerable.Range(0, clients.Count).OrderBy(i => muleDuringGame.Contains(clients[i]) ? 1 : 0).ToList();
+            var orderedClients = order.Select(i => clients[i]).ToList();
+            var orderedAccounts = order.Select(i => _multiClientConfig.Accounts[i]).ToList();
             var prepareTasks = new List<Task<bool>>();
-            for (int i = 0; i < clients.Count; i++)
+            for (int k = 0; k < orderedClients.Count; k++)
             {
-                prepareTasks.Add(InternalPrepareForRun(clients[i], _multiClientConfig.Accounts[i], RealmConnectHelpers.JoinDelayFor(i), gameCount));
+                prepareTasks.Add(muleDuringGame.Contains(orderedClients[k])
+                    ? JoinAfterMule(backgroundMules, orderedClients[k], orderedAccounts[k], gameCount)
+                    : InternalPrepareForRun(orderedClients[k], orderedAccounts[k], RealmConnectHelpers.JoinDelayFor(k), gameCount));
             }
 
-            var firstGroup = Math.Min(clients.Count, RealmConnectHelpers.ClientsPerConnectionWindow);
-            var partyClients = clients.Take(firstGroup).ToList();
+            var firstGroup = Math.Min(clients.Count - muleDuringGame.Count, RealmConnectHelpers.ClientsPerConnectionWindow);
+            var partyClients = orderedClients.Take(firstGroup).ToList();
             var gameForSetUp = gameCount;
-            var setUp = new Lazy<Task<bool>>(() => SetUpParty(clients, firstGroup, gameForSetUp, firstFiller));
+            var setUp = new Lazy<Task<bool>>(() => SetUpParty(clients, orderedAccounts.Take(firstGroup).ToList(), gameForSetUp, firstFiller));
             var earlyRuns = Enumerable.Range(0, firstGroup)
-                .Select(i => RunBeforePartyIfAllowed(clients[i], _multiClientConfig.Accounts[i], prepareTasks[i], partyClients, gameCount, partyPrepared.Task, setUp))
+                .Select(k => RunBeforePartyIfAllowed(orderedClients[k], orderedAccounts[k], prepareTasks[k], partyClients, gameCount, partyPrepared.Task, setUp))
                 .ToList();
             try
             {
                 var townResults = await Task.WhenAll(prepareTasks.Take(firstGroup));
                 if (townResults.Any(r => !r))
                 {
-                    var failedAccounts = string.Join(",", townResults.Select((r, idx) => (clients[idx], r)).Where(i => !i.r).Select(c => c.Item1.LoggedInUserName()));
+                    var failedAccounts = string.Join(",", townResults.Select((r, idx) => (orderedClients[idx], r)).Where(i => !i.r).Select(c => c.Item1.LoggedInUserName()));
                     Log.Warning($"One or more accounts {failedAccounts} failed there join or prepare task");
                     await GiveUpEarlyRuns(partyPrepared, earlyRuns);
                     await AwaitLateJoiners(prepareTasks.Skip(firstGroup));
@@ -330,11 +329,11 @@ public abstract class MultiClientBotBase : IBotInstance
             try
             {
                 var clientTasks = new List<Task<bool>>();
-                for (int i = 0; i < clients.Count; i++)
+                for (int k = 0; k < orderedClients.Count; k++)
                 {
-                    clientTasks.Add(i < firstGroup
-                        ? await earlyRuns[i] ?? Traced(clients[i], "run", PerformRun(clients[i], _multiClientConfig.Accounts[i]))
-                        : Traced(clients[i], "run", PerformLateRun(clients[i], _multiClientConfig.Accounts[i], prepareTasks[i])));
+                    clientTasks.Add(k < firstGroup
+                        ? await earlyRuns[k] ?? Traced(orderedClients[k], "run", PerformRun(orderedClients[k], orderedAccounts[k]))
+                        : Traced(orderedClients[k], "run", PerformLateRun(orderedClients[k], orderedAccounts[k], prepareTasks[k])));
                 }
 
                 var clientResults = await Task.WhenAll(clientTasks);
@@ -380,9 +379,9 @@ public abstract class MultiClientBotBase : IBotInstance
     private readonly ConcurrentDictionary<Client, int> _preparingIn = new();
 
     /// <summary>What every run needs before it starts: the whole first group in the game, the bot's set-up and the invites.</summary>
-    private async Task<bool> SetUpParty(List<Client> clients, int firstGroup, int gameCount, Client firstFiller)
+    private async Task<bool> SetUpParty(List<Client> clients, IReadOnlyList<AccountConfig> firstGroup, int gameCount, Client firstFiller)
     {
-        var firstGroupInGame = _multiClientConfig.Accounts.Take(firstGroup).Select(a => PlayersInGame[a.Character.ToLower()]).ToArray();
+        var firstGroupInGame = firstGroup.Select(a => PlayersInGame[a.Character.ToLower()]).ToArray();
         if (!WaitHandle.WaitAll(firstGroupInGame, TimeSpan.FromSeconds(5)))
         {
             return false;
@@ -573,6 +572,54 @@ public abstract class MultiClientBotBase : IBotInstance
     }
 
     private static readonly TimeSpan PartyJoinTimeout = TimeSpan.FromSeconds(8);
+
+    /// <summary>
+    /// Whether the party can play while the <paramref name="absent"/> clients mule, joining late once done. No bot
+    /// can by default: one that can says so, and the first client, who creates the game and leads the party, never mules then.
+    /// </summary>
+    protected virtual bool CanRunWithout(IReadOnlyList<Client> absent, IReadOnlyList<Client> present) => false;
+
+    private async Task<bool> JoinAfterMule(Task mules, Client client, AccountConfig account, int gameCount)
+    {
+        await mules;
+        return await InternalPrepareForRun(client, account, TimeSpan.Zero, gameCount);
+    }
+
+    private async Task MuleClient(Client foundClient)
+    {
+        var client = foundClient.LoggedInUserName();
+        Log.Information("{Client}: needs mule, starting mule", client);
+
+        // Whether a mule run actually emptied anything only went to the chat client, so
+        // a mule that offloaded nothing looked exactly like one that worked, and the
+        // same items came back for another run next game.
+        var before = InventoryHelpers.ItemsWorthKeeping(foundClient.Game).Count;
+        var muled = await _muleService.MuleItemsForClient(foundClient);
+        var after = InventoryHelpers.ItemsWorthKeeping(foundClient.Game).Count;
+        if (!muled)
+        {
+            // One failed mule run usually succeeds on the retry; only a second one in a row
+            // is worth a message.
+            var failures = _muleFailuresInARow[client] = _muleFailuresInARow.GetValueOrDefault(client) + 1;
+            Log.Warning("{Client} mule run failed ({Count} in a row), still carrying {After} of {Before} items", client, failures, after, before);
+            if (failures >= 2)
+            {
+                await _externalMessagingClient.SendMessage($"{client}: failed mule {failures} times in a row");
+            }
+        }
+        else
+        {
+            _muleFailuresInARow.Remove(client);
+            if (after >= before)
+            {
+                Log.Warning("{Client} mule run finished but offloaded nothing, still carrying {After} items: the mules have no room either", client, after);
+            }
+            else
+            {
+                Log.Information("{Client} muled {Offloaded} items, {After} left", client, before - after, after);
+            }
+        }
+    }
 
     private async Task<bool> PerformLateRun(Client client, AccountConfig account, Task<bool> prepare)
     {
@@ -828,7 +875,7 @@ public abstract class MultiClientBotBase : IBotInstance
             return Task.CompletedTask;
         }
 
-        PickitAudit.LogItemDrop(game, item, shouldPickupGoldItems: false);
+        PickitAudit.LogItemDrop(game, item, _multiClientConfig.PickupGoldItems);
 
         // An item coming back into view raises this again for something already collected or
         // already given up on, which put it straight back on the list and undid the give-up bound
@@ -839,7 +886,7 @@ public abstract class MultiClientBotBase : IBotInstance
             return Task.CompletedTask;
         }
 
-        if (D2NG.Pickit.Pickit.ShouldPickupItem(game, item, false))
+        if (D2NG.Pickit.Pickit.ShouldPickupItem(game, item, _multiClientConfig.PickupGoldItems))
         {
             _pickitItemsOnGround.TryAdd(item.Id, item.Location, item);
             _itemFirstSeen.TryAdd(item.Id, DateTime.UtcNow);
@@ -859,7 +906,7 @@ public abstract class MultiClientBotBase : IBotInstance
     /// </summary>
     private void ReturnItemToPickitList(Client client, Item item)
     {
-        if (!D2NG.Pickit.Pickit.ShouldPickupItem(client.Game, item, false) || _pickedUp.ContainsKey(item.Id))
+        if (!D2NG.Pickit.Pickit.ShouldPickupItem(client.Game, item, _multiClientConfig.PickupGoldItems) || _pickedUp.ContainsKey(item.Id))
         {
             return;
         }
@@ -869,7 +916,7 @@ public abstract class MultiClientBotBase : IBotInstance
 
     private void PutItemOnPickitList(Client client, Item item)
     {
-        if (!D2NG.Pickit.Pickit.ShouldPickupItem(client.Game, item, false))
+        if (!D2NG.Pickit.Pickit.ShouldPickupItem(client.Game, item, _multiClientConfig.PickupGoldItems))
         {
             return;
         }

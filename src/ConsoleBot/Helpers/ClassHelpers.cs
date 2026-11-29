@@ -76,9 +76,24 @@ public static class ClassHelpers
                                         || !p.Effects.ContainsKey(EntityEffect.Shout);
     }
 
+    /// <summary>
+    /// The life percentage Static Field takes nothing at or below: in expansion 50 in Hell and 33 in
+    /// Nightmare, none in Normal; classic has none. Above it a cast takes the full quarter of the
+    /// current life, even past the floor (25 Nov 2026 Hell cows: 55.5% -> 41.4% in one cast, and cow
+    /// life bunched at 40-44% below that step). It was 60 for expansion before, which kept the cow
+    /// sorceresses from using static on cows between 50% and 60%.
+    /// </summary>
+    public static double StaticFloor(Client client)
+        => !client.Game.ClientCharacter.IsExpansion ? 0 : client.Game.Difficulty switch
+        {
+            Difficulty.Hell => 50,
+            Difficulty.Nightmare => 33,
+            _ => 0,
+        };
+
     public static bool CanStaticEntity(Client client, double LifePercentage)
     {
-        return !client.Game.ClientCharacter.IsExpansion || LifePercentage > 60;
+        return LifePercentage > StaticFloor(client);
     }
 
     private static readonly TimeSpan FindItemRecastInterval = TimeSpan.FromMilliseconds(700);

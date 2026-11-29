@@ -1,6 +1,4 @@
 using ConsoleBot.Bots.Types.Travincal;
-using D2NG.Core.D2GS.Motion;
-using D2NG.Core.MonsterData;
 using D2NG.Core.Tracing;
 using Microsoft.Extensions.Configuration;
 using System;
@@ -12,7 +10,7 @@ namespace ConsoleBot.Helpers;
 
 /// <summary>
 /// The settings that change how a bot behaves, written into every game's trace so recorded games can be split and
-/// compared by them (Trace --split, --where): the bot type, the monster motion model and the one in effect, and the
+/// compared by them (Trace --split, --where): the bot type and the
 /// switches of the bot's own section listed in <see cref="Switches"/>, each with the value in effect - the configuration
 /// class's default when the config leaves it out. Only listed keys are written: a section also holds accounts and passwords.
 /// </summary>
@@ -28,18 +26,15 @@ public static class TracedSettings
         new Dictionary<string, (Type, (string, string)[])>(StringComparer.OrdinalIgnoreCase)
         {
             ["travincal"] = (typeof(TravincalConfiguration), [("identifyWithTome", "false"), ("movementSpeedFactor", "1")]),
-            ["cows"] = (typeof(ConsoleBot.Bots.Types.Cows.CowConfiguration), [("huntBudgetSeconds", "")]),
+            ["cows"] = (typeof(ConsoleBot.Bots.Types.Cows.CowConfiguration), [("huntBudgetSeconds", ""), ("rescueLeadMinCows", "1"), ("cutShortLootSeconds", ""), ("expansionCloseLanding", "true")]),
         };
 
     public static List<(string Key, string Value)> Of(IConfigurationSection bot)
     {
         var botType = bot["botType"];
-        var configured = MonsterMotionSetup.Mode;
         var settings = new List<(string Key, string Value)>
         {
             ("botType", botType),
-            ("monsterMotion", configured.ToString()),
-            ("monsterMotionEffective", MonsterMotionSettings.Effective(configured, MonsterSpeedTable.Shared).ToString()),
         };
         if (botType == null || !Switches.TryGetValue(botType, out var switches))
         {
@@ -66,7 +61,7 @@ public static class TracedSettings
         _ => value.ToString(),
     };
 
-    /// <summary>Call after <see cref="MonsterMotionSetup.Apply"/> and the trace recorder started, before the first client joins a game.</summary>
+    /// <summary>Call after the trace recorder started, before the first client joins a game.</summary>
     public static void Apply(IConfigurationSection bot)
     {
         if (TraceRecorder.Current is { } recorder)

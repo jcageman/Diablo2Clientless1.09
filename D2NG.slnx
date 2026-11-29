@@ -13,7 +13,6 @@
     <Project Path="tools/MpqDump/MpqDump.csproj" />
     <Project Path="tools/LevelingPlans/LevelingPlans.csproj" />
     <Project Path="tools/Trace/Trace.csproj" />
-    <Project Path="tools/TargetingReplay/TargetingReplay.csproj" />
   </Folder>
   <Project Path="src/ConsoleBot.Tests/ConsoleBot.Tests.csproj" />
   <Project Path="src/ConsoleBot/ConsoleBot.csproj" />

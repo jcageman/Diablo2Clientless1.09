@@ -148,6 +148,8 @@ public class CowBot : MultiClientBotBase
     private volatile bool _safePortalWanted;
 
     /// <summary>How far a lightning enchanted monster may be from the barbarian before he leaves.</summary>
+    /// <summary>How close something lightning enchanted, or the Cow King, makes a sorceress give up her pack: Nova's 10 and a step.</summary>
+    private const double LightningGiveUpRadius = 15;
     private const double LightningEnchantedLeadRange = 20;
 
     /// <summary>How far the portal character keeps a new portal from any lightning enchanted monster.</summary>
@@ -746,6 +748,17 @@ public class CowBot : MultiClientBotBase
         return Task.CompletedTask;
     }
 
+    /// <summary>
+    /// A nova sorceress that has to mule does it while the others play, and joins late: the portal character never,
+    /// and only while another nova sorceress stays to kill.
+    /// </summary>
+    protected override bool CanRunWithout(IReadOnlyList<Client> absent, IReadOnlyList<Client> present)
+        => absent.All(c => IsNovaSorceress(c) && !_cowconfig.PortalCharacterName.Equals(c.Game.Me.Name, StringComparison.OrdinalIgnoreCase))
+            && present.Any(IsNovaSorceress);
+
+    private static bool IsNovaSorceress(Client client)
+        => client.Game.Me is { } me && me.Class == CharacterClass.Sorceress && me.Skills.GetValueOrDefault(Skill.Nova) >= 20;
+
     /// <summary>The cow level is a few hundred units across; anything further off is in another area.</summary>
     protected override bool IsRunArea(Item item) => _cowManager?.InLevel(item.Location) ?? true;
 
@@ -781,11 +794,18 @@ public class CowBot : MultiClientBotBase
             // The budget ends the hunt with packs still standing, and a sweep among them stands the sorceresses
             // still to pick up while cows close in: the party leaves as it is, a sweep already running included -
             // a pack released on a retreat counts as done, so "cleared" does not mean nothing is left alive.
-            if (cowManager.CutShort)
+            var cutShortLoot = TimeSpan.FromSeconds(Math.Max(0, _cowconfig.CutShortLootSeconds ?? 0));
+            if (cowManager.CutShort && cutShortLoot == TimeSpan.Zero)
             {
                 Log.Information("Hunt budget spent, {Progress}: leaving without a loot sweep", cowManager.DescribeProgress());
                 _runOver = true;
                 return true;
+            }
+
+            if (cowManager.CutShort && !cowManager.HuntClosed)
+            {
+                Log.Information("Hunt budget spent, {Progress}: no new packs, collecting for up to {Seconds:F0}s", cowManager.DescribeProgress(), cutShortLoot.TotalSeconds);
+                cowManager.HuntClosed = true;
             }
 
             // Only what somebody can carry. An item no killer has room for is put back on the list
@@ -820,7 +840,7 @@ public class CowBot : MultiClientBotBase
                 return true;
             }
 
-            if (_lootSweep.Elapsed > LootSweepBudget)
+            if (_lootSweep.Elapsed > (cowManager.CutShort ? cutShortLoot : LootSweepBudget))
             {
                 Log.Warning("Leaving {Count} items on the ground after {Seconds:F0}s of collecting: {Items}", left.Count, _lootSweep.Elapsed.TotalSeconds, string.Join(", ", left.Select(i => i.Name)));
                 _runOver = true;
@@ -2600,10 +2620,10 @@ public class CowBot : MultiClientBotBase
             var cowsNearLead = rescueLead && leadPlayer != null && battleOrders == BattleOrdersStance.Fight
                 ? cowManager.GetNearbyAliveMonsters(leadPlayer.Location, 20.0, 10)
                 : [];
-            if (rescueLead && leadPlayer != null && leadPlayer.Location != currentTarget && cowsNearLead.Count != 0 && leadPlayer.Location.Distance(client.Game.Me.Location) > 20
+            if (rescueLead && leadPlayer != null && leadPlayer.Location != currentTarget && cowsNearLead.Count >= Math.Max(1, _cowconfig.RescueLeadMinCows) && leadPlayer.Location.Distance(client.Game.Me.Location) > 20
                 && !cowsNearLead.Any(c => c.MonsterEnchantments.Contains(MonsterEnchantment.LightningEnchanted)))
             {
-                Log.Information($"{client.Game.Me.Name}, lead client in danger, moving to lead client");
+                Log.Information($"{client.Game.Me.Name}, lead client in danger with {cowsNearLead.Count} cows near, moving to lead client");
                 if (currentCluster != null)
                 {
                     cowManager.GiveUpCluster(currentCluster);
@@ -2703,8 +2723,11 @@ public class CowBot : MultiClientBotBase
                 client.Game.UseRightHandSkillOnLocation(Skill.ThunderStorm, client.Game.Me.Location);
             }
 
-            var lightningEnhancedCows = nearbyMonsters.Any(c => c.MonsterEnchantments.Contains(MonsterEnchantment.LightningEnchanted))
-                || CowsOnHer(client, cowManager, 30).Any(KeptAway);
+            // Within reach of her own pack only: at 30 a lightning enchanted pack 20 to 30 away - nearly always
+            // the Cow King's - pulled her off the pack she was killing 9 to 15 times a game (28 Nov 2026).
+            var lightningEnhancedCows = nearbyMonsters.Any(c => c.MonsterEnchantments.Contains(MonsterEnchantment.LightningEnchanted)
+                    && c.Location.Distance(client.Game.Me.Location) <= LightningGiveUpRadius)
+                || CowsOnHer(client, cowManager, LightningGiveUpRadius).Any(KeptAway);
             if (clusterStopWatch.Elapsed > TimeSpan.FromSeconds(40) && currentCluster != null && leadPlayer?.Location != currentTarget)
             {
                 Log.Information($"Taking too much time on cluster, skipping current cluster and moving to next cluster {client.Game.Me.Name}");
@@ -2905,7 +2928,7 @@ public class CowBot : MultiClientBotBase
                 if (clusterPath.Count > 1)
                 {
                     await MovementHelpers.TakePathOfLocations(client.Game, clusterPath.SkipLast(1).ToList(), MovementMode.Teleport);
-                    await TeleportToNearbySafeSpot(client, cowManager, clusterPath.Last(), 15.0);
+                    await TeleportToNearbySafeSpot(client, cowManager, clusterPath.Last(), LandsClose(client) ? TeleportSpot.ExpansionArrivalDistance : 15.0);
                 }
             }
         }
@@ -3017,7 +3040,7 @@ public class CowBot : MultiClientBotBase
     }
 
     /// <summary>The life static takes nothing below; the same line <see cref="ClassHelpers.CanStaticEntity"/> draws.</summary>
-    private static double StaticFloorOf(Client client) => client.Game.ClientCharacter.IsExpansion ? 60 : 0;
+    private static double StaticFloorOf(Client client) => ClassHelpers.StaticFloor(client);
 
     private static void TraceRotation(Client client, RotationChoice choice, RotationView view)
         => TraceEvents.Decision(client.Game, "sorc-rotation",
@@ -3038,6 +3061,8 @@ public class CowBot : MultiClientBotBase
     /// back to ten short of the nearest cow, or onto it when that point is out of sight. Says whether
     /// a teleport was sent.
     /// </summary>
+    private bool LandsClose(Client client) => client.Game.ClientCharacter.IsExpansion && _cowconfig.ExpansionCloseLanding;
+
     private async Task<bool> TeleportTowardsPack(Client client, CowManager cowManager, List<AliveMonster> pack, double radius, TimeSpan castTime)
     {
         var here = client.Game.Me.Location;
@@ -3053,7 +3078,8 @@ public class CowBot : MultiClientBotBase
             Monsters = cowManager.GetNearbyAliveMonsters(here, SpotSearchRadius + TeleportSpot.MaxHop, int.MaxValue).Select(monster => monster.Location).ToList(),
             Dangers = dangers,
             Radius = radius,
-            Clearance = TeleportSpot.Clearance(castTime),
+            Clearance = LandsClose(client) ? TeleportSpot.ExpansionClearance(castTime) : TeleportSpot.Clearance(castTime),
+            WaveSized = !LandsClose(client),
             Walkable = point => map != null && LevelCell(map, point) is int cell && AreaMapExtensions.IsMovable(cell),
             InSight = (from, to) => map != null && LevelInSight(map, from, to),
         });

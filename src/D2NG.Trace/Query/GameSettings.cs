@@ -1,26 +1,18 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
-using System.Text.Json;
 
 namespace D2NG.Trace.Query;
 
 /// <summary>
-/// The bot settings a game was played under: the "settings" events its clients wrote on entering it (bot type,
-/// monsterMotion as configured, monsterMotionEffective, the bot's own switches). A game recorded before those events
-/// existed takes monsterMotion and monsterMotionEffective from its process's startup log line ("Monster motion:
-/// configured X, effective Y") - of every sidecar of the process key, so two bots started in the same second give "a|b" when they
-/// differ - and has no other setting. Clients that disagree give "a|b".
+/// The bot settings a game was played under: the "settings" events its clients wrote on entering it (bot type and the
+/// bot's own switches). Clients that disagree give "a|b". Games recorded before 25 Nov 2026 also carry monsterMotion and
+/// monsterMotionEffective; every bot has run simulated motion since 15 Nov 2026, and newer games no longer record them.
+/// A game recorded before settings were traced has none.
 /// </summary>
 public static class GameSettings
 {
     public const string NotRecorded = "(not recorded)";
-
-    private const int StartupLines = 400;
-
-    private static readonly ConcurrentDictionary<string, (string Configured, string Effective)?> Startup = new(StringComparer.OrdinalIgnoreCase);
 
     public static SortedDictionary<string, string> Of(GameQuery query)
     {
@@ -31,18 +23,6 @@ public static class GameSettings
             foreach (var (key, value) in entry.FieldPairs())
             {
                 Add(key, value);
-            }
-        }
-
-        if (!values.ContainsKey("monsterMotion"))
-        {
-            foreach (var process in query.Processes.OrderBy(p => p, StringComparer.Ordinal))
-            {
-                foreach (var motion in StartupMotions(query.Game, process))
-                {
-                    Add("monsterMotion", motion.Configured);
-                    Add("monsterMotionEffective", motion.Effective);
-                }
             }
         }
 
@@ -65,61 +45,5 @@ public static class GameSettings
                 ? string.Equals(value, w.Value, StringComparison.OrdinalIgnoreCase)
                 : w.Value is NotRecorded or "none");
         };
-    }
-
-    /// <summary>
-    /// The startup lines of every sidecar of the process key: events-X.jsonl and, for bots started in the same second,
-    /// events-X-2.jsonl and on - the key cannot tell them apart, so all of them count. The game's own date folder is read
-    /// first; the day before or after only when it has none.
-    /// </summary>
-    private static List<(string Configured, string Effective)> StartupMotions(GameTrace game, string process)
-    {
-        var prefix = Core.Tracing.TraceSidecar.FilePrefix + process;
-        var folders = new[] { game.DateFolder }.Concat(game.NearbyDateFolders().Where(f => !string.Equals(f, game.DateFolder, StringComparison.OrdinalIgnoreCase)));
-        foreach (var folder in folders)
-        {
-            if (!Directory.Exists(folder))
-            {
-                continue;
-            }
-
-            var files = Directory.GetFiles(folder, prefix + "*" + Core.Tracing.TraceSidecar.Extension)
-                .Where(f => SidecarReader.ProcessOf(f) == process)
-                .OrderBy(f => f, StringComparer.Ordinal)
-                .ToList();
-            if (files.Count > 0)
-            {
-                return [.. files.Select(f => Startup.GetOrAdd(f, ReadStartup)).OfType<(string, string)>()];
-            }
-        }
-
-        return [];
-    }
-
-    private static (string Configured, string Effective)? ReadStartup(string file)
-    {
-        try
-        {
-            using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            using var reader = new StreamReader(stream);
-            for (var i = 0; i < StartupLines && reader.ReadLine() is { } line; i++)
-            {
-                if (!line.Contains("Monster motion: configured", StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                using var json = JsonDocument.Parse(line);
-                if (json.RootElement.TryGetProperty("p", out var p) && p.TryGetProperty("Configured", out var configured) && p.TryGetProperty("Effective", out var effective))
-                {
-                    return (configured.GetString(), effective.GetString());
-                }
-            }
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
-        {
-        }
-
-        return null;
     }
 }

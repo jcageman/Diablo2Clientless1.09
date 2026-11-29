@@ -167,6 +167,13 @@ public static class InventoryHelpers
 
         var stash = stashes.Single();
 
+        // An item left on the cursor by an earlier lost connection is still there on the next join,
+        // and while it is the server ignores the stash: a mule then failed every cube run it was in.
+        if (game.CursorItem != null)
+        {
+            game.CleanupCursorItem();
+        }
+
         bool result = GeneralHelpers.TryWithTimeout((retryCount) =>
         {
             if (game.Me.Location.Distance(stash.Location) >= 5)
@@ -175,6 +182,14 @@ public static class InventoryHelpers
             }
             else
             {
+                // A refusal while standing at the stash is the proof CleanupCursorItem's force wants: an
+                // item carried over from a lost connection can read as being in the belt, which the
+                // staleness check takes for put away.
+                if (retryCount > 0 && game.CursorItem != null)
+                {
+                    game.CleanupCursorItem(force: true);
+                }
+
                 return game.OpenStash(stash);
             }
 

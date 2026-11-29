@@ -6,6 +6,7 @@ using ConsoleBot.Escape;
 using ConsoleBot.Helpers;
 using ConsoleBot.Mule;
 using D2NG.Core;
+using D2NG.Core.D2GS.Motion;
 using D2NG.Core.MonsterData;
 using D2NG.Core.ObjectData;
 using D2NG.Mule;
@@ -191,7 +192,8 @@ else
 }
 
 hostBuilder.Services.AddSingleton(monsterResists);
-MonsterMotionSetup.Apply(config.GetSection("bot"));
+// Every client the bot creates moves monsters along their path at their speed.
+MonsterMotionSettings.DefaultMode = MonsterMotion.Simulated;
 TracedSettings.Apply(config.GetSection("bot"));
 
 // Shrine objects by class id, so a bot can pick health and mana shrines out of the map api's preset

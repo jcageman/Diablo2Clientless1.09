@@ -98,6 +98,20 @@ public class CubePlannerTests
     }
 
     [Fact]
+    public void StaysWithinCellsPerRun()
+    {
+        var gloves = Recipe("Gloves", ItemName.HeavyGloves, (ItemName.HeavyGloves, 1), (ItemName.FlawlessRuby, 1));
+        var held = Enumerable.Range(0, 10)
+            .Select(_ => new HeldItem("account", "mats", new Item { Name = ItemName.HeavyGloves, Quality = QualityType.Normal, Properties = [], Width = 2, Height = 2 }))
+            .Concat(On("gems", ItemName.FlawlessRuby, 10))
+            .ToList();
+
+        var plan = CubePlanner.Plan([gloves], held, 60, maxCells: 16);
+
+        Assert.Equal(3, Assert.Single(plan.Transmutes).Count);
+    }
+
+    [Fact]
     public void RecipesShareTheItemsPerRun_InConfigOrder()
     {
         var held = On("runes", ItemName.LumRune, 6)

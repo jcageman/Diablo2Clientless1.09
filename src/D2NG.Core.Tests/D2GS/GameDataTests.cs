@@ -138,6 +138,30 @@ public class GameDataTests
         Assert.Equal(815 + 40 + 38, data.Me.MaxLife);
     }
 
+    // Balrog Skin's half a vitality per level is 49 vitality at level 99, which the server rounds down
+    // before turning it into life: a barbarian read 196 above the computed maximum without it.
+    [Fact]
+    public void MaximumLifeAndManaCountVitalityAndEnergyPerLevel()
+    {
+        var data = CreateGameWithAssignedPlayer();
+        data.SetAttribute(new BaseAttributePacket(new D2gsPacket(System.Convert.FromHexString("1F07002F0300"))));
+        data.Me.Attributes[D2NG.Core.D2GS.Players.Attribute.Level] = 99;
+        var manaBefore = data.Me.MaxMana;
+
+        data.Me.EquipItem(new D2NG.Core.D2GS.Items.Item
+        {
+            Directory = D2NG.Core.D2GS.Items.DirectoryType.Armor,
+            Properties = new System.Collections.Generic.Dictionary<D2NG.Core.D2GS.Items.StatType, D2NG.Core.D2GS.Items.ItemProperty>
+            {
+                [D2NG.Core.D2GS.Items.StatType.VitalityPerLevel] = new() { Type = D2NG.Core.D2GS.Items.StatType.VitalityPerLevel, PerLevel = 4 },
+                [D2NG.Core.D2GS.Items.StatType.EnergyPerLevel] = new() { Type = D2NG.Core.D2GS.Items.StatType.EnergyPerLevel, PerLevel = 4 },
+            },
+        });
+
+        Assert.Equal(815 + (49 * 2), data.Me.MaxLife);
+        Assert.Equal(manaBefore + (49 * 2), data.Me.MaxMana);
+    }
+
     // Battle Orders cast while a character is still loading into an area arrives only in the state
     // list (0x12), without the 98% that 0x13 carries; the last percentage this character got stands in.
     [Fact]
